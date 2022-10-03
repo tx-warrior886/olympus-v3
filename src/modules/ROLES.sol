@@ -3,7 +3,7 @@ pragma solidity 0.8.15;
 
 import "src/Kernel.sol";
 
-interface ROLES_V1 {
+abstract contract ROLES_V1 is Module {
     // EVENTS
     event RoleGranted(bytes32 indexed role_, address indexed addr_);
     event RoleRevoked(bytes32 indexed role_, address indexed addr_);
@@ -16,13 +16,13 @@ interface ROLES_V1 {
     error ROLES_RoleDoesNotExist(bytes32 role_);
 
     // FUNCTIONS
-    function requireRole(bytes32 role_, address caller_) external;
+    function requireRole(bytes32 role_, address caller_) external virtual;
 
-    function saveRole(bytes32 role_, address addr_) external;
+    function saveRole(bytes32 role_, address addr_) external virtual;
 
-    function removeRole(bytes32 role_, address addr_) external;
+    function removeRole(bytes32 role_, address addr_) external virtual;
 
-    function ensureValidRole(bytes32 role_) external;
+    function ensureValidRole(bytes32 role_) external virtual;
 }
 
 /// @notice Abstract contract to have the `onlyRole` modifier
@@ -37,7 +37,7 @@ abstract contract RolesConsumer {
 }
 
 /// @notice Module that holds multisig roles needed by various policies.
-contract OlympusRoles is Module, ROLES_V1 {
+contract OlympusRoles is ROLES_V1 {
     /// @notice Mapping for if an address has a policy-defined role.
     mapping(address => mapping(bytes32 => bool)) public hasRole;
 
