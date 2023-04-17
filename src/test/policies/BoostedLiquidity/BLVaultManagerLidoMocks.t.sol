@@ -11,7 +11,7 @@ import {MockLegacyAuthority} from "test/mocks/MockLegacyAuthority.sol";
 import {MockERC20, ERC20} from "solmate/test/utils/mocks/MockERC20.sol";
 import {MockPriceFeed} from "test/mocks/MockPriceFeed.sol";
 import {MockVault, MockBalancerPool} from "test/mocks/BalancerMocks.sol";
-import {MockAuraBooster, MockAuraRewardPool} from "test/mocks/AuraMocks.sol";
+import {MockAuraBooster, MockAuraRewardPool, MockAuraMiningLib} from "test/mocks/AuraMocks.sol";
 
 import {OlympusERC20Token, IOlympusAuthority} from "src/external/OlympusERC20.sol";
 import {IAuraBooster, IAuraRewardPool} from "policies/BoostedLiquidity/interfaces/IAura.sol";
@@ -23,6 +23,8 @@ import {OlympusRoles, ROLESv1} from "modules/ROLES/OlympusRoles.sol";
 import {RolesAdmin} from "policies/RolesAdmin.sol";
 import {IBLVaultManagerLido, BLVaultManagerLido} from "policies/BoostedLiquidity/BLVaultManagerLido.sol";
 import {BLVaultLido} from "policies/BoostedLiquidity/BLVaultLido.sol";
+
+import {RewardsData} from "policies/BoostedLiquidity/interfaces/IBLVaultLido.sol";
 
 import "src/Kernel.sol";
 
@@ -62,13 +64,15 @@ contract BLVaultManagerLidoTest is Test {
     MockERC20 internal bal;
 
     MockPriceFeed internal ohmEthPriceFeed;
-    MockPriceFeed internal stethEthPriceFeed;
+    MockPriceFeed internal ethUsdPriceFeed;
+    MockPriceFeed internal stethUsdPriceFeed;
 
     MockVault internal vault;
     MockBalancerPool internal liquidityPool;
 
     MockAuraBooster internal booster;
     MockAuraRewardPool internal auraPool;
+    MockAuraMiningLib internal auraMiningLib;
 
     IOlympusAuthority internal auth;
 
@@ -108,13 +112,16 @@ contract BLVaultManagerLidoTest is Test {
         // Deploy mock price feeds
         {
             ohmEthPriceFeed = new MockPriceFeed();
-            stethEthPriceFeed = new MockPriceFeed();
+            ethUsdPriceFeed = new MockPriceFeed();
+            stethUsdPriceFeed = new MockPriceFeed();
 
             ohmEthPriceFeed.setDecimals(18);
-            stethEthPriceFeed.setDecimals(18);
+            ethUsdPriceFeed.setDecimals(8);
+            stethUsdPriceFeed.setDecimals(8);
 
             ohmEthPriceFeed.setLatestAnswer(1e16); // 0.01 ETH
-            stethEthPriceFeed.setLatestAnswer(1e18); // 1 ETH
+            ethUsdPriceFeed.setLatestAnswer(1000e8); // 1000 USD
+            stethUsdPriceFeed.setLatestAnswer(1000e8); // 1000 USD
         }
 
         // Deploy mock Balancer contracts
@@ -128,6 +135,7 @@ contract BLVaultManagerLidoTest is Test {
         {
             auraPool = new MockAuraRewardPool(address(vault.bpt()), address(bal), address(aura));
             booster = new MockAuraBooster(address(vault.bpt()), address(auraPool));
+            auraMiningLib = new MockAuraMiningLib();
         }
 
         // Deploy kernel
@@ -175,20 +183,25 @@ contract BLVaultManagerLidoTest is Test {
             IBLVaultManagerLido.OracleFeed memory ohmEthPriceFeedData = IBLVaultManagerLido
                 .OracleFeed({feed: ohmEthPriceFeed, updateThreshold: uint48(1 days)});
 
-            IBLVaultManagerLido.OracleFeed memory stethEthPriceFeedData = IBLVaultManagerLido
-                .OracleFeed({feed: stethEthPriceFeed, updateThreshold: uint48(1 days)});
+            IBLVaultManagerLido.OracleFeed memory ethUsdPriceFeedData = IBLVaultManagerLido
+                .OracleFeed({feed: ethUsdPriceFeed, updateThreshold: uint48(1 days)});
+
+            IBLVaultManagerLido.OracleFeed memory stethUsdPriceFeedData = IBLVaultManagerLido
+                .OracleFeed({feed: stethUsdPriceFeed, updateThreshold: uint48(1 days)});
 
             vaultManager = new BLVaultManagerLido(
                 kernel,
                 tokenData,
                 balancerData,
                 auraData,
-                address(0),
+                address(auraMiningLib),
                 ohmEthPriceFeedData,
-                stethEthPriceFeedData,
+                ethUsdPriceFeedData,
+                stethUsdPriceFeedData,
                 address(vaultImplementation),
                 100_000e9,
-                0
+                0,
+                1 days
             );
             rolesAdmin = new RolesAdmin(kernel);
         }
@@ -209,6 +222,7 @@ contract BLVaultManagerLidoTest is Test {
         // Set roles
         {
             rolesAdmin.grantRole("liquidityvault_admin", address(this));
+            rolesAdmin.grantRole("emergency_admin", address(this));
         }
 
         // Activate Vault Manager
@@ -219,7 +233,8 @@ contract BLVaultManagerLidoTest is Test {
         // Initialize timestamps on mock price feeds
         {
             ohmEthPriceFeed.setTimestamp(block.timestamp);
-            stethEthPriceFeed.setTimestamp(block.timestamp);
+            ethUsdPriceFeed.setTimestamp(block.timestamp);
+            stethUsdPriceFeed.setTimestamp(block.timestamp);
         }
 
         // Mint wstETH to alice
@@ -321,9 +336,9 @@ contract BLVaultManagerLidoTest is Test {
         vaultManager.mintOhmToVault(1e9);
     }
 
-    function testCorrectness_mintOhmToVaultCanOnlyBeCalledByApprovedVault(
-        address attacker_
-    ) public {
+    function testCorrectness_mintOhmToVaultCanOnlyBeCalledByApprovedVault(address attacker_)
+        public
+    {
         address validVault = _createVault();
 
         vm.prank(validVault);
@@ -401,9 +416,9 @@ contract BLVaultManagerLidoTest is Test {
         vaultManager.burnOhmFromVault(1e9);
     }
 
-    function testCorrectness_burnOhmFromVaultCanOnlyBeCalledByAnApprovedVault(
-        address attacker_
-    ) public {
+    function testCorrectness_burnOhmFromVaultCanOnlyBeCalledByAnApprovedVault(address attacker_)
+        public
+    {
         // Setup
         address validVault = _createVault();
         vm.prank(validVault);
@@ -492,9 +507,9 @@ contract BLVaultManagerLidoTest is Test {
         vaultManager.increaseTotalLp(1e18);
     }
 
-    function testCorrectness_increaseTotalLpCanOnlyBeCalledByAnApprovedVault(
-        address attacker_
-    ) public {
+    function testCorrectness_increaseTotalLpCanOnlyBeCalledByAnApprovedVault(address attacker_)
+        public
+    {
         // Setup
         address validVault = _createVault();
 
@@ -540,9 +555,9 @@ contract BLVaultManagerLidoTest is Test {
         vaultManager.decreaseTotalLp(1e18);
     }
 
-    function testCorrectness_decreaseTotalLpCanOnlyBeCalledByAnApprovedVault(
-        address attacker_
-    ) public {
+    function testCorrectness_decreaseTotalLpCanOnlyBeCalledByAnApprovedVault(address attacker_)
+        public
+    {
         // Setup
         address validVault = _createVault();
 
@@ -599,7 +614,7 @@ contract BLVaultManagerLidoTest is Test {
         vm.stopPrank();
 
         // Check state after
-        assertTrue(vaultManager.getLpBalance(alice) > 0);
+        assertEq(vaultManager.getLpBalance(alice), 1e18);
     }
 
     /// [X]  getUserPairShare
@@ -618,7 +633,28 @@ contract BLVaultManagerLidoTest is Test {
         vm.stopPrank();
 
         // Check state after
-        assertTrue(vaultManager.getUserPairShare(alice) > 0);
+        assertEq(vaultManager.getUserPairShare(alice), 1e18);
+    }
+
+    /// [X]  getOutstandingRewards
+    ///     [X]  returns correct outstanding rewards
+
+    function testCorrectness_getOutstandingRewards() public {
+        address aliceVault = _createVault();
+
+        // Deposit wstETH
+        vm.startPrank(alice);
+        wsteth.approve(aliceVault, type(uint256).max);
+        BLVaultLido(aliceVault).deposit(1e18, 0);
+        vm.stopPrank();
+
+        // Check state after
+        RewardsData[] memory rewards = vaultManager.getOutstandingRewards(alice);
+        assertEq(rewards.length, 2);
+        assertEq(rewards[0].rewardToken, address(bal));
+        assertEq(rewards[0].outstandingRewards, 1e18);
+        assertEq(rewards[1].rewardToken, address(aura));
+        assertEq(rewards[1].outstandingRewards, 1e18);
     }
 
     /// [X]  getMaxDeposit
@@ -658,22 +694,104 @@ contract BLVaultManagerLidoTest is Test {
         assertEq(rate, 1e18);
     }
 
+    /// [X]  getPoolOhmShare
+    ///     [X]  returns correct pool OHM share
+
+    function testCorrectness_getPoolOhmShare() public {
+        // Test base case
+        uint256 poolOhmShare = vaultManager.getPoolOhmShare();
+        assertEq(poolOhmShare, 0);
+
+        // Deposit
+        address validVault = _createVault();
+
+        vm.startPrank(alice);
+        wsteth.approve(validVault, type(uint256).max);
+        BLVaultLido(validVault).deposit(1e18, 0);
+        vm.stopPrank();
+
+        // Check state after
+        poolOhmShare = vaultManager.getPoolOhmShare();
+        assertEq(poolOhmShare, 100e9);
+    }
+
+    /// []  getOhmSupplyChangeData
+    ///     []  returns correct data
+
+    function testCorrectness_getOhmSupplyChangeData() public {
+        // Test base case
+        (uint256 poolOhmShare, uint256 ohmMinted, uint256 ohmBurned) = vaultManager
+            .getOhmSupplyChangeData();
+        assertEq(poolOhmShare, 0);
+        assertEq(ohmMinted, 0);
+        assertEq(ohmBurned, 0);
+
+        // Test with minted OHM
+        address validVault = _createVault();
+
+        vm.prank(validVault);
+        vaultManager.mintOhmToVault(1e9);
+
+        (poolOhmShare, ohmMinted, ohmBurned) = vaultManager.getOhmSupplyChangeData();
+        assertEq(poolOhmShare, 0);
+        assertEq(ohmMinted, 1e9);
+        assertEq(ohmBurned, 0);
+
+        // Test with burned OHM
+        vm.startPrank(address(vaultManager));
+        minter.increaseMintApproval(address(vaultManager), 10e9);
+        minter.mintOhm(validVault, 10e9);
+        vm.stopPrank();
+
+        vm.startPrank(validVault);
+        ohm.increaseAllowance(address(minter), 11e9);
+        vaultManager.burnOhmFromVault(11e9);
+        vm.stopPrank();
+
+        (poolOhmShare, ohmMinted, ohmBurned) = vaultManager.getOhmSupplyChangeData();
+        assertEq(poolOhmShare, 0);
+        assertEq(ohmMinted, 0);
+        assertEq(ohmBurned, 10e9);
+    }
+
     /// [X]  getOhmTknPrice
     ///     [X]  returns correct OHM per wstETH (100)
 
     function testCorrectness_getOhmTknPrice() public {
+        // Test base case
         uint256 price = vaultManager.getOhmTknPrice();
-
         assertEq(price, 100e9);
+
+        // Increase OHM value
+        ohmEthPriceFeed.setLatestAnswer(1e17); // 0.1 ETH
+        price = vaultManager.getOhmTknPrice();
+        assertEq(price, 10e9);
+
+        // Reset OHM value and decrease stETH value
+        ohmEthPriceFeed.setLatestAnswer(1e16); // 0.01 ETH
+        stethUsdPriceFeed.setLatestAnswer(900e8); // 900 USD
+        price = vaultManager.getOhmTknPrice();
+        assertEq(price, 90e9);
     }
 
     /// [X]  getTknOhmPrice
     ///     [X]  returns correct wstETH per OHM (0.01)
 
     function testCorrectness_getTknOhmPrice() public {
+        // Test base case
         uint256 price = vaultManager.getTknOhmPrice();
-
         assertEq(price, 1e16);
+
+        // Increase OHM value
+        ohmEthPriceFeed.setLatestAnswer(1e17); // 0.1 ETH
+        price = vaultManager.getTknOhmPrice();
+        assertEq(price, 1e17);
+
+        // Reset OHM value and decrease stETH value
+        ohmEthPriceFeed.setLatestAnswer(1e16); // 0.01 ETH
+        stethUsdPriceFeed.setLatestAnswer(500e8); // 500 USD
+        price = vaultManager.getTknOhmPrice();
+        assertEq(price, 2e16);
     }
 
     //============================================================================================//
@@ -684,6 +802,7 @@ contract BLVaultManagerLidoTest is Test {
     ///     [X]  can only be called by liquidityvault_admin
     ///     [X]  cannot set the limit below the current deployedOhm value
     ///     [X]  correctly sets ohmLimit
+    ///     [X]  correctly takes into consideration burned OHM
 
     function testCorrectness_setLimitCanOnlyBeCalledByAdmin(address attacker_) public {
         vm.assume(attacker_ != address(this));
@@ -718,6 +837,30 @@ contract BLVaultManagerLidoTest is Test {
 
         // Check state after
         assertEq(vaultManager.ohmLimit(), limit_);
+    }
+
+    function testCorrectness_setLimitTakesBurnedOhmIntoConsideration() public {
+        address validVault = _createVault();
+
+        // Mint OHM
+        vm.startPrank(address(vaultManager));
+        minter.increaseMintApproval(address(vaultManager), 10_000e9);
+        minter.mintOhm(validVault, 10_000e9);
+        vm.stopPrank();
+
+        // Burn OHM
+        vm.startPrank(validVault);
+        ohm.increaseAllowance(address(minter), 10_000e9);
+        vaultManager.burnOhmFromVault(10_000e9);
+
+        // Mint additional OHM
+        vaultManager.mintOhmToVault(20_000e9);
+        vm.stopPrank();
+
+        // Attempt to set limit
+        bytes memory err = abi.encodeWithSignature("BLManagerLido_InvalidLimit()");
+        vm.expectRevert(err);
+        vaultManager.setLimit(1e9);
     }
 
     /// [X]  setFee
@@ -761,9 +904,9 @@ contract BLVaultManagerLidoTest is Test {
     ///     [X]  can only be called by liquidityvault_admin
     ///     [X]  correctly sets price feed update thresholds
 
-    function testCorrectness_changeUpdateThresholdsCanOnlyBeCalledByAdmin(
-        address attacker_
-    ) public {
+    function testCorrectness_changeUpdateThresholdsCanOnlyBeCalledByAdmin(address attacker_)
+        public
+    {
         vm.assume(attacker_ != address(this));
 
         bytes memory err = abi.encodeWithSelector(
@@ -773,22 +916,28 @@ contract BLVaultManagerLidoTest is Test {
         vm.expectRevert(err);
 
         vm.prank(attacker_);
-        vaultManager.changeUpdateThresholds(1 days, 1 days);
+        vaultManager.changeUpdateThresholds(1 days, 1 days, 1 days);
     }
 
     function testCorrectness_changeUpdateThresholdsCorrectlySetsThresholds(
         uint48 ohmPriceThreshold_,
+        uint48 ethPriceThreshold_,
         uint48 stethPriceThreshold_
     ) public {
         // Set thresholds
-        vaultManager.changeUpdateThresholds(ohmPriceThreshold_, stethPriceThreshold_);
+        vaultManager.changeUpdateThresholds(
+            ohmPriceThreshold_,
+            ethPriceThreshold_,
+            stethPriceThreshold_
+        );
 
         // Check state after
         (, uint48 ohmEthUpdateThreshold) = vaultManager.ohmEthPriceFeed();
-        (, uint48 stethEthUpdateThreshold) = vaultManager.stethEthPriceFeed();
+        (, uint48 ethUsdUpdateThreshold) = vaultManager.ethUsdPriceFeed();
+        (, uint48 stethUsdUpdateThreshold) = vaultManager.stethUsdPriceFeed();
 
         assertEq(ohmEthUpdateThreshold, ohmPriceThreshold_);
-        assertEq(stethEthUpdateThreshold, stethPriceThreshold_);
+        assertEq(stethUsdUpdateThreshold, stethPriceThreshold_);
     }
 
     /// [X]  activate
@@ -825,7 +974,7 @@ contract BLVaultManagerLidoTest is Test {
     }
 
     /// [X]  deactivate
-    ///     [X]  can only be called by liquidityvault_admin
+    ///     [X]  can only be called by emergency_admin
     ///     [X]  sets isLidoBLVaultActive to false
 
     function testCorrectness_deactivateCanOnlyBeCalledByAdmin(address attacker_) public {
@@ -833,7 +982,7 @@ contract BLVaultManagerLidoTest is Test {
 
         bytes memory err = abi.encodeWithSelector(
             ROLESv1.ROLES_RequireRole.selector,
-            bytes32("liquidityvault_admin")
+            bytes32("emergency_admin")
         );
         vm.expectRevert(err);
 
