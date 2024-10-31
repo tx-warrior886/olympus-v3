@@ -11,8 +11,7 @@ import {GovernorBravoDelegator} from "src/external/governance/GovernorBravoDeleg
 import {GovernorBravoDelegate} from "src/external/governance/GovernorBravoDelegate.sol";
 import {Timelock} from "src/external/governance/Timelock.sol";
 
-// LoanConsolidator imports
-import {LoanConsolidator} from "src/policies/LoanConsolidator.sol";
+// Proposal imports
 import {LoanConsolidatorProposal} from "src/proposals/LoanConsolidatorProposal.sol";
 
 /// @notice Creates a sandboxed environment from a mainnet fork, to simulate the proposal.
@@ -36,9 +35,7 @@ contract LoanConsolidatorProposalTest is Test {
         // Prior to the proposal deployment (otherwise it will fail)
         vm.createSelectFork(RPC_URL, 21070000);
 
-        address kernel = addresses.getAddress("olympus-kernel");
-
-        // TODO RGSTY, ContractRegistryAdmin, LoanConsolidator
+        // TODO update addresses when LoanConsolidator is deployed
 
         /// @dev Deploy your proposal
         LoanConsolidatorProposal proposal = new LoanConsolidatorProposal();
