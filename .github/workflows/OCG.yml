@@ -23,7 +23,7 @@ jobs:
                   version: 9
 
             - name: Install Node dependencies
-              run: pnpm install
+              run: pnpm install --frozen-lockfile
 
             - name: Install Foundry
               uses: foundry-rs/foundry-toolchain@v1
